@@ -50,7 +50,14 @@ const D=[
 {stage:"完全体",name:"メテオモン / スカルバルキモン など"},
 {stage:"究極体",name:"クレニアムモン / アンヴァルモン"},
 {stage:"超究極体相当（ジョグレス）",name:"クレニアムモン＋アンヴァルモン"}]},
-{id:"imperialdramon-pm",name:"インペリアルドラモンPM",rank:7,personality:"",route:[]},
+{id:"imperialdramon-pm",name:"インペリアルドラモンPM",rank:7,personality:"熱血",route:[
+{stage:"幼年期Ⅰ",name:"プニモン"},
+{stage:"幼年期Ⅱ",name:"ツノモン または ニャロモン"},
+{stage:"成長期",name:"ブイモン"},
+{stage:"成熟期",name:"エクスブイモン"},
+{stage:"完全体",name:"パイルドラモン",note:"スティングモンとのジョグレス"},
+{stage:"究極体（基本）",name:"インペリアルドラモン：ドラゴンモード (DM) / ファイターモード (FM)"},
+{stage:"最終最強形態（究極体相当）",name:"インペリアルドラモン：パラディンモード (PM)"}]},
 {id:"omegamon",name:"オメガモン",rank:7,personality:"",route:[]},
 {id:"chaosmon",name:"カオスモン",rank:7,personality:"",route:[]},
 {id:"chaosmon-valdur-arm",name:"カオスモン・ヴァロドゥルアーム",rank:7,personality:"",route:[]},
@@ -75,8 +82,19 @@ let done;try{done=new Set(JSON.parse(localStorage.getItem(K)||"[]"))}catch{done=
 const esc=v=>String(v).replaceAll("&","&amp;").replaceAll("<","&lt;").replaceAll(">","&gt;").replaceAll('"',"&quot;").replaceAll("'","&#039;");
 function routeHTML(r){if(!r.length)return'<div class="not-entered">進化ルート：未入力</div>';return`<div class="detail-title">進化ルート</div><div class="route">${r.map(s=>`<div class="route-step"><div class="route-stage">${esc(s.stage)}</div><div class="route-name">${esc(s.name)}</div>${s.note?`<div class="route-note">※ ${esc(s.note)}</div>`:""}</div>`).join("")}</div>`}
 function summary(){const n=D.filter(d=>done.has(d.id)).length,p=Math.round(n/D.length*100);$("doneCount").textContent=n;$("progressText").textContent=p+"%";$("progressBar").style.width=p+"%"}
-function render(){const q=search.value.trim().toLowerCase(),st=statusF.value,v=D.filter(d=>{const x=done.has(d.id),h=(d.name+" "+d.personality).toLowerCase();return(!q||h.includes(q))&&(st==="all"||(st==="done"?x:!x))});list.innerHTML=v.map(d=>{const x=done.has(d.id),per=d.personality?`<span class="tag personality">性格：${esc(d.personality)}</span>`:'<span class="tag pending">性格：未入力</span>',lo=d.location==="-"?'<span class="tag pending">場所未設定</span>':`<span class="tag">${esc(d.location)}</span>`;return`<article class="panel item ${x?"done":""}" data-id="${esc(d.id)}"><div class="item-head"><input class="check" type="checkbox" ${x?"checked":""} aria-label="${esc(d.name)}を作成済みにする"><div><div class="name">${esc(d.name)}</div><div class="meta"><span class="tag rank">7</span>${lo}${per}</div></div><button class="detail-btn" type="button" aria-expanded="false">詳細</button></div><div class="detail">${routeHTML(d.route)}</div></article>`}).join("");$("empty").style.display=v.length?"none":"block";list.querySelectorAll(".check").forEach(c=>c.onchange=e=>{const item=e.target.closest(".item"),id=item.dataset.id;e.target.checked?done.add(id):done.delete(id);localStorage.setItem(K,JSON.stringify([...done]));item.classList.toggle("done",e.target.checked);summary()});list.querySelectorAll(".detail-btn").forEach(b=>b.onclick=e=>{const item=e.target.closest(".item"),open=item.classList.toggle("open");e.target.textContent=open?"閉じる":"詳細";e.target.setAttribute("aria-expanded",String(open))});summary()}
-search.oninput=render;statusF.onchange=render;locationF.onchange=render;$("clearFilters").onclick=()=>{search.value="";statusF.value="all";render()};$("reset").onclick=()=>{if(confirm("すべてのチェックを未作成に戻しますか？")){done.clear();localStorage.setItem(K,"[]");render()}};render();
+function render(){const q=search.value.trim().toLowerCase(),st=statusF.value,v=D.filter(d=>{const x=done.has(d.id),h=(d.name+" "+d.personality).toLowerCase();return(!q||h.includes(q))&&(st==="all"||(st==="done"?x:!x))});list.innerHTML=v.map(d=>{const x=done.has(d.id),per=d.personality?`<span class="tag personality">性格：${esc(d.personality)}</span>`:'<span class="tag pending">性格：未入力</span>';return`<article class="panel item ${x?"done":""}" data-id="${esc(d.id)}"><div class="item-head"><input class="check" type="checkbox" ${x?"checked":""} aria-label="${esc(d.name)}を作成済みにする"><div><div class="name">${esc(d.name)}</div><div class="meta"><span class="tag rank">7</span>${per}</div></div><button class="detail-btn" type="button" aria-expanded="false">詳細</button></div><div class="detail">${routeHTML(d.route)}</div></article>`}).join("");$("empty").style.display=v.length?"none":"block";list.querySelectorAll(".check").forEach(c=>c.onchange=e=>{const item=e.target.closest(".item"),id=item.dataset.id;e.target.checked?done.add(id):done.delete(id);localStorage.setItem(K,JSON.stringify([...done]));item.classList.toggle("done",e.target.checked);summary()});list.querySelectorAll(".detail-btn").forEach(b=>b.onclick=e=>{const item=e.target.closest(".item"),open=item.classList.toggle("open");e.target.textContent=open?"閉じる":"詳細";e.target.setAttribute("aria-expanded",String(open))});summary()}
+search.oninput=render;statusF.onchange=render;$("clearFilters").onclick=()=>{search.value="";statusF.value="all";render()};$("reset").onclick=()=>{if(confirm("すべてのチェックを未作成に戻しますか？")){done.clear();localStorage.setItem(K,"[]");render()}};
+function initialRender(){
+  search.value="";
+  statusF.value="all";
+  render();
+}
+if(document.readyState==="loading"){
+  document.addEventListener("DOMContentLoaded",initialRender,{once:true});
+}else{
+  initialRender();
+}
+window.addEventListener("pageshow",()=>render());
 </script>
 </body>
 </html>
