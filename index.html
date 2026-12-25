@@ -80,6 +80,23 @@
     .type-options input { margin: 0; width: 1rem; height: 1rem; accent-color: var(--accent); }
     .type-options .hidden, .cover:empty { display: none; }
     .cover { width: 100%; }
+    .saved-panel { margin-top: 20px; }
+    .saved-switch { display: flex; flex-wrap: wrap; gap: 8px; }
+    .saved-switch button[aria-pressed="true"], #favorite-work[aria-pressed="true"] {
+      color: var(--accent);
+      border-color: var(--accent);
+    }
+    .saved-list { list-style: none; margin: 13px 0; padding: 0; }
+    .saved-list li {
+      display: flex; align-items: center; justify-content: space-between; gap: 10px;
+      padding: 10px 0; border-bottom: 1px solid var(--line);
+    }
+    .saved-list .saved-open {
+      min-width: 0; flex: 1; text-align: left; overflow-wrap: anywhere; font-weight: 550;
+    }
+    .saved-title, .saved-meta { display: block; }
+    .saved-meta { color: var(--muted); font-size: .85rem; margin-top: 3px; }
+    .saved-empty { margin-top: 12px; }
     .cover img {
       display: block;
       max-width: 100%;
@@ -130,14 +147,25 @@
       </div>
       <div class="result" id="result" aria-live="polite" aria-atomic="true">
         <p class="muted hidden" id="result-meta"></p>
-        <h2 id="result-title">ガチャを準備中</h2><noscript>ブラウザでJavaScriptを有効にすると抽選できます。</noscript>
+        <h2 id="result-title" tabindex="-1">ガチャを準備中</h2><noscript>ブラウザでJavaScriptを有効にすると抽選できます。</noscript>
         <div id="result-cover" class="cover"></div>
         <p class="muted hidden" id="result-price"></p>
         <div id="result-links" class="actions"></div>
+        <button type="button" id="favorite-work" aria-pressed="false" class="hidden">☆ お気に入りに追加</button>
       </div>
     </section>
 
     <p class="muted data-note"><a href="https://dojindb.org/about" target="_blank" rel="noopener noreferrer">作品データ提供元 DojinDB</a><span id="catalog-date"></span><span id="archive-note" class="hidden"> / <a href="https://huggingface.co/datasets/DSULT-Core/DLSite" target="_blank" rel="noopener noreferrer">DLsite公開アーカイブ</a></span></p>
+    <section class="panel saved-panel" aria-label="排出履歴とお気に入り">
+      <div class="saved-switch" role="group" aria-label="保存した作品の表示">
+        <button type="button" id="display-history" aria-pressed="true">排出履歴</button>
+        <button type="button" id="display-favorites" aria-pressed="false">お気に入り</button>
+      </div>
+      <p id="saved-empty" class="muted saved-empty">まだ抽選していません。</p>
+      <ul id="saved-list" class="saved-list hidden"></ul>
+      <button type="button" id="more-saved" class="hidden">もっと表示</button>
+      <p id="saved-status" class="muted status" role="status"></p>
+    </section>
     <details class="panel library">
       <summary>作品の追加・書き出し</summary>
       <p class="muted" id="total"></p>
@@ -1541,6 +1569,16 @@
     const typesSelected = new Set();
     let drawPending = false;
     let current = null;
+    let shownOffers = [];
+    let savedMode = "history";
+    const savedPageSize = 24;
+    let savedLimit = savedPageSize;
+    const savedKeys = { history: "nijigen-gacha.history.v1", favorites: "nijigen-gacha.favorites.v1" };
+    const savedWorks = { history: [], favorites: [] };
+    const memoryOnly = new Set();
+    const savedDate = new Intl.DateTimeFormat("ja-JP", {
+      year: "numeric", month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit"
+    });
 
     function parseWorkUrl(raw) {
       if (typeof raw !== "string") return null;
@@ -1673,6 +1711,148 @@
       return first?.source === second.source && (first.key || first.id) === (second.key || second.id);
     }
 
+    function savedKey(work) {
+      if (work.catalogUrl) return `DLsite:${work.catalogUrl.split("/").at(-1).replace(/\.html$/, "")}`;
+      return `${work.source}:${work.key || work.id}`;
+    }
+
+    function readSaved(mode) {
+      const value = JSON.parse(localStorage.getItem(savedKeys[mode]) || "[]");
+      if (!Array.isArray(value)) return [];
+      return value.flatMap((entry) => {
+        if (!Array.isArray(entry?.offers) || !Number.isFinite(entry?.at) ||
+            !Number.isFinite(new Date(entry.at).getTime())) return [];
+        const offers = entry.offers.flatMap((item) => {
+          const work = normalize(item, "未分類");
+          return work ? [{ ...work, archive: item.archive === true }] : [];
+        });
+        return offers.length ? [{ at: entry.at, offers }] : [];
+      });
+    }
+
+    function updateSaved(mode, change, message = "") {
+      if (!memoryOnly.has(mode)) {
+        try { savedWorks[mode] = readSaved(mode); } catch { memoryOnly.add(mode); }
+      }
+      savedWorks[mode] = change(savedWorks[mode]);
+      try {
+        localStorage.setItem(savedKeys[mode], JSON.stringify(savedWorks[mode]));
+        memoryOnly.delete(mode);
+      } catch {
+        memoryOnly.add(mode);
+      }
+      renderSaved();
+      updateFavoriteButton();
+      get("saved-status").textContent = memoryOnly.has(mode)
+        ? "端末に保存できませんでした。この画面を閉じるまで利用できます。"
+        : typeof message === "function" ? message() : message;
+    }
+
+    function updateFavoriteButton() {
+      const button = get("favorite-work");
+      button.classList.toggle("hidden", !current);
+      const isSaved = !!current && savedWorks.favorites.some((entry) => savedKey(entry.offers[0]) === savedKey(current));
+      button.setAttribute("aria-pressed", String(isSaved));
+      button.textContent = isSaved ? "★ お気に入りを解除" : "☆ お気に入りに追加";
+    }
+
+    function removeFavorite(work) {
+      const key = savedKey(work);
+      updateSaved("favorites", (entries) => entries.filter((entry) => savedKey(entry.offers[0]) !== key), "お気に入りを解除しました。");
+    }
+
+    function showDraw(offers) {
+      showResult(offers[0], offers[0].title, offers);
+      const record = { at: Date.now(), offers };
+      updateSaved("history", (entries) => [record, ...entries]);
+    }
+
+    function renderSaved() {
+      const title = { history: "排出履歴", favorites: "お気に入り" };
+      for (const mode of Object.keys(savedKeys)) {
+        const control = get(`display-${mode}`);
+        control.setAttribute("aria-pressed", String(mode === savedMode));
+        control.textContent = `${title[mode]}（${savedWorks[mode].length}）`;
+      }
+
+      const records = savedWorks[savedMode];
+      const list = get("saved-list");
+      const empty = get("saved-empty");
+      list.replaceChildren();
+      empty.classList.toggle("hidden", records.length > 0);
+      list.classList.toggle("hidden", records.length === 0);
+      get("more-saved").classList.toggle("hidden", records.length <= savedLimit);
+      empty.textContent = savedMode === "history" ? "まだ抽選していません。" : "お気に入りに登録した作品がここに表示されます。";
+
+      for (const entry of records.slice(0, savedLimit)) {
+        const work = entry.offers[0];
+        const item = document.createElement("li");
+        const open = document.createElement("button");
+        open.type = "button";
+        open.className = "saved-open";
+        const name = document.createElement("span");
+        name.className = "saved-title";
+        name.textContent = work.title;
+        const meta = document.createElement("span");
+        meta.className = "saved-meta";
+        meta.textContent = [work.type, entry.offers.map((offer) => offer.source).join(" / "), savedDate.format(entry.at)].join(" · ");
+        open.append(name, meta);
+        open.addEventListener("click", () => {
+          showResult(work, work.title, entry.offers);
+          get("result-title").focus({ preventScroll: true });
+          get("result").scrollIntoView({ block: "nearest" });
+        });
+        item.append(open);
+        if (savedMode === "favorites") {
+          const remove = document.createElement("button");
+          remove.type = "button";
+          remove.textContent = "解除";
+          remove.setAttribute("aria-label", `${work.title}のお気に入りを解除`);
+          remove.addEventListener("click", () => removeFavorite(work));
+          item.append(remove);
+        }
+        list.append(item);
+      }
+    }
+
+    function setupSaved() {
+      for (const mode of Object.keys(savedKeys)) {
+        try { savedWorks[mode] = readSaved(mode); } catch {}
+        get(`display-${mode}`).addEventListener("click", () => {
+          savedMode = mode;
+          savedLimit = savedPageSize;
+          get("saved-status").textContent = "";
+          renderSaved();
+        });
+      }
+      get("more-saved").addEventListener("click", () => {
+        savedLimit += savedPageSize;
+        renderSaved();
+      });
+      get("favorite-work").addEventListener("click", () => {
+        if (!current || !shownOffers.length) return;
+        const record = { at: Date.now(), offers: shownOffers };
+        const key = savedKey(current);
+        let message = "お気に入りに追加しました。";
+        updateSaved("favorites", (entries) => {
+          if (entries.some((entry) => savedKey(entry.offers[0]) === key)) {
+            message = "お気に入りを解除しました。";
+            return entries.filter((entry) => savedKey(entry.offers[0]) !== key);
+          }
+          return [record, ...entries];
+        }, () => message);
+      });
+      window.addEventListener("storage", (event) => {
+        for (const mode of Object.keys(savedKeys)) {
+          if (event.key !== null && event.key !== savedKeys[mode] || memoryOnly.has(mode)) continue;
+          try { savedWorks[mode] = readSaved(mode); } catch {}
+        }
+        renderSaved();
+        updateFavoriteButton();
+      });
+      renderSaved();
+    }
+
     function coverUrl(work) {
       const id = work.catalogUrl
         ? new URL(work.catalogUrl).pathname.split("/").at(-1).replace(/\.html$/, "")
@@ -1713,6 +1893,8 @@
 
     function showResult(work, title, selectedOffers) {
       current = work;
+      shownOffers = [];
+      updateFavoriteButton();
       get("result-title").textContent = title;
       showCover(work);
       get("result-meta").textContent = work ? [work.type, work.circle].filter(Boolean).join(" / ") : "";
@@ -1727,6 +1909,7 @@
       const offers = selectedOffers || (work.catalogUrl
         ? [...catalog.values()].filter((item) => item.catalogUrl === work.catalogUrl && (!source || item.source === source))
         : [work]);
+      shownOffers = offers;
       const prices = [];
       for (const offer of offers) {
         const link = document.createElement("a");
@@ -1822,7 +2005,7 @@
           }).filter((offer) => offer && (!source || offer.source === source));
           if (!selected.length) throw new Error("対象の販売先を取得できませんでした");
           if (source === get("source").value && typeKey === typeSelectionKey()) {
-            showResult(selected[0], selected[0].title, selected);
+            showDraw(selected);
           }
         } catch {
           if (source === get("source").value && typeKey === typeSelectionKey()) {
@@ -1837,7 +2020,11 @@
       const works = visibleWorks();
       if (!works.length) return;
       const picked = works[Math.floor(Math.random() * works.length)];
-      showResult(picked, picked.title);
+      const source = get("source").value;
+      const offers = picked.catalogUrl
+        ? [...catalog.values()].filter((item) => item.catalogUrl === picked.catalogUrl && (!source || item.source === source))
+        : [picked];
+      showDraw([picked, ...offers.filter((offer) => offer !== picked)]);
     });
 
     get("source").addEventListener("change", renderPool);
@@ -1938,6 +2125,7 @@
         ? " / このブラウザでは基本カタログで抽選できます"
         : " / 大規模カタログはHTTPで配信して使えます";
     }
+    setupSaved();
     renderPool();
   </script>
 </body>
