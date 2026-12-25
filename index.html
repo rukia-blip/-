@@ -101,6 +101,44 @@
       73% { opacity: 1; transform: translate(calc(var(--x) * .42), calc(var(--y) * .42)) rotate(var(--r)); }
       100% { opacity: 0; transform: translate(var(--x), var(--y)) rotate(var(--r)) scale(.45); }
     }
+    .draw-stage.gold-pack {
+      border-color: #9e7141;
+      background: radial-gradient(ellipse at center, #694018 0, #33221d 54%, #201a27 100%);
+    }
+    .gold-pack .draw-packet {
+      border-color: #ffe3a5;
+      background: linear-gradient(140deg, #ffdb85 0 23%, #a66c24 24% 49%, #f6bc4e 50% 66%, #73431d 100%);
+      box-shadow: 0 5px 12px #211312, 0 0 20px #ecaa5280, inset 0 0 0 3px #57341d;
+    }
+    .gold-pack .draw-packet::before {
+      background: #fff0af;
+      inset: 15px;
+      clip-path: polygon(50% 0, 60% 39%, 100% 50%, 60% 61%, 50% 100%, 40% 61%, 0 50%, 40% 39%);
+    }
+    .gold-pack .draw-packet::after {
+      inset: 3px; border: 0; border-radius: 3px;
+      background: linear-gradient(115deg, transparent 39%, #fff5cc99 50%, transparent 61%) 105% 0 / 300% 100%;
+      animation: draw-foil var(--fx-duration) ease-out both;
+    }
+    .gold-pack .draw-ring {
+      width: 82px; height: 82px; border: 3px double #ffe5a0;
+    }
+    .gold-pack .draw-spark {
+      width: 20px; height: 20px; background: #ffe09b;
+      clip-path: polygon(50% 0, 61% 39%, 100% 50%, 61% 61%, 50% 100%, 39% 61%, 0 50%, 39% 39%);
+    }
+    .gold-pack .draw-spark:nth-of-type(1) { --x: -98px; --y: -30px; }
+    .gold-pack .draw-spark:nth-of-type(2) { --x: 92px; --y: -28px; }
+    .gold-pack .draw-spark:nth-of-type(3) { --x: -71px; --y: 35px; }
+    .gold-pack .draw-spark:nth-of-type(4) { --x: 72px; --y: 35px; }
+    @keyframes draw-foil {
+      0%, 18% { background-position: 105% 0; }
+      57%, 100% { background-position: -5% 0; }
+    }
+    .result-pack {
+      color: #fff0b4; background: #4b3320; border: 1px solid #a17543;
+      border-radius: 5px; padding: 2px 8px; font-size: .82rem; font-weight: 700;
+    }
     .result.revealed { animation: result-reveal 280ms ease-out; }
     @keyframes result-reveal {
       from { transform: translateY(5px); border-color: #eed399; box-shadow: inset 0 0 0 2px #eed3994d; }
@@ -218,6 +256,7 @@
           <i class="draw-spark"></i><i class="draw-spark"></i>
           <i class="draw-spark"></i><i class="draw-spark"></i>
         </div>
+        <p id="result-pack" class="result-pack hidden">金のパック</p>
         <p class="muted hidden" id="result-meta"></p>
         <h2 id="result-title" tabindex="-1">ガチャを準備中</h2><noscript>ブラウザでJavaScriptを有効にすると抽選できます。</noscript>
         <div id="result-cover" class="cover"></div>
@@ -1641,6 +1680,7 @@
     const typesSelected = new Set();
     const drawEffectsKey = "nijigen-gacha.draw-effects.v1";
     const drawEffectDuration = 620;
+    const goldPackRate = 0.05;
     const drawSoundKey = "nijigen-gacha.draw-se.v1";
     let drawAudio = null;
     let drawAudioResume = null;
@@ -1844,9 +1884,12 @@
       updateSaved("favorites", (entries) => entries.filter((entry) => savedKey(entry.offers[0]) !== key), "お気に入りを解除しました。");
     }
 
-    function showDraw(offers, playedEffect) {
+    function showDraw(offers, playedEffect, goldPack) {
       showResult(offers[0], offers[0].title, offers);
-      if (playedEffect) get("result").classList.add("revealed");
+      if (playedEffect) {
+        get("result").classList.add("revealed");
+        get("result-pack").classList.toggle("hidden", !goldPack);
+      }
       const record = { at: Date.now(), offers };
       updateSaved("history", (entries) => [record, ...entries]);
     }
@@ -1977,7 +2020,7 @@
     }
 
     function showResult(work, title, selectedOffers) {
-      get("result").classList.remove("revealed");
+      clearDrawReveal();
       current = work;
       shownOffers = [];
       updateFavoriteButton();
@@ -2075,9 +2118,15 @@
       roll.textContent = skipEffect ? "すぐ結果を見る" : drawPending ? "抽選中…" : "ガチャを引く";
     }
 
-    function startDrawEffect() {
+    function clearDrawReveal() {
+      get("result").classList.remove("revealed");
+      get("result-pack").classList.add("hidden");
+    }
+
+    function startDrawEffect(goldPack) {
       if (!get("draw-effects").checked) return Promise.resolve(false);
       const stage = get("draw-stage");
+      stage.classList.toggle("gold-pack", goldPack);
       stage.classList.remove("hidden");
       return new Promise((resolve) => {
         function finish(played) {
@@ -2115,10 +2164,10 @@
       activeDrawSound = null;
     }
 
-    function playDrawSound(reveal) {
+    function playDrawSound(reveal, goldPack) {
       fadeDrawSound();
       const time = drawAudio.currentTime;
-      const duration = reveal ? 0.17 : 0.042;
+      const duration = goldPack ? 0.24 : reveal ? 0.17 : 0.042;
       const end = time + duration;
       const bus = drawAudio.createGain();
       bus.connect(drawAudio.destination);
@@ -2129,6 +2178,20 @@
       tone.type = reveal ? "triangle" : "sine";
       tone.frequency.setValueAtTime(reveal ? 890 : 580, time);
       tone.frequency.exponentialRampToValueAtTime(reveal ? 470 : 300, time + (reveal ? 0.075 : 0.027));
+      if (goldPack) {
+        // A high, fast sweep gives the opening snap a metallic shimmer.
+        const shimmer = drawAudio.createOscillator();
+        const shimmerGain = drawAudio.createGain();
+        shimmer.type = "sine";
+        shimmer.frequency.setValueAtTime(1480, time);
+        shimmer.frequency.exponentialRampToValueAtTime(2310, time + 0.065);
+        shimmerGain.gain.setValueAtTime(0.001, time);
+        shimmerGain.gain.linearRampToValueAtTime(0.062, time + 0.018);
+        shimmerGain.gain.exponentialRampToValueAtTime(0.001, end);
+        shimmer.connect(shimmerGain).connect(bus);
+        shimmer.start(time);
+        shimmer.stop(end);
+      }
       toneGain.gain.setValueAtTime(0.001, time);
       toneGain.gain.linearRampToValueAtTime(reveal ? 0.18 : 0.115, time + 0.004);
       toneGain.gain.exponentialRampToValueAtTime(0.001, end);
@@ -2162,7 +2225,7 @@
       tone.stop(end);
     }
 
-    function requestDrawSound(reveal) {
+    function requestDrawSound(reveal, goldPack = false) {
       if (!get("draw-se").checked) return;
       const Audio = window.AudioContext || window.webkitAudioContext;
       if (!Audio) return;
@@ -2171,14 +2234,14 @@
       try {
         drawAudio ??= new Audio();
         if (drawAudio.state === "running") {
-          playDrawSound(reveal);
+          playDrawSound(reveal, goldPack);
           return;
         }
         // Resume during the tap so mobile browsers can unlock audio.
         drawAudioResume ??= drawAudio.resume().finally(() => { drawAudioResume = null; });
         drawAudioResume.then(() => {
           if (request === drawSoundRequest && drawAudio.state === "running" && Date.now() <= expires) {
-            playDrawSound(reveal);
+            playDrawSound(reveal, goldPack);
           }
         }).catch(() => {});
       } catch {
@@ -2211,7 +2274,7 @@
         if (!toggle.checked) {
           skipEffect?.();
           get("draw-stage").classList.add("hidden");
-          get("result").classList.remove("revealed");
+          clearDrawReveal();
         }
       });
     }
@@ -2252,15 +2315,17 @@
       drawPending = true;
       requestDrawSound(false);
       showResult(null, "作品を抽選中");
-      const effect = startDrawEffect();
-      updateRollButton();
       try {
-        const [offers, playedEffect] = await Promise.all([pickOffers(), effect]);
+        const picked = pickOffers();
+        const goldPack = Math.random() < goldPackRate;
+        const effect = startDrawEffect(goldPack);
+        updateRollButton();
+        const [offers, playedEffect] = await Promise.all([picked, effect]);
         if (revision !== drawRevision) return;
         if (!offers.length) throw new Error("対象の販売先を取得できませんでした");
         get("draw-stage").classList.add("hidden");
-        showDraw(offers, playedEffect && get("draw-effects").checked);
-        requestDrawSound(true);
+        showDraw(offers, playedEffect && get("draw-effects").checked, goldPack);
+        requestDrawSound(true, goldPack);
       } catch {
         if (revision === drawRevision) {
           showResult(null, "作品データを読み込めませんでした。もう一度引いてください。");
