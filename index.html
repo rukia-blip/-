@@ -44,6 +44,7 @@
     label { display: grid; gap: 5px; font-weight: 600; }
     .muted, .status { color: var(--muted); font-size: .92rem; }
     .primary { background: var(--accent); border-color: var(--accent); color: var(--ink); min-height: 53px; }
+    .draw-options { display: flex; flex-wrap: wrap; gap: 0 20px; }
     .effect-option {
       display: inline-flex; align-items: center; justify-self: start; gap: 8px;
       min-height: 36px; padding: 2px 0; color: var(--muted); font-size: .92rem;
@@ -204,7 +205,10 @@
           </div>
         </fieldset>
         <button class="primary" id="roll" type="button" disabled>ガチャを引く</button>
-        <label class="effect-option"><input type="checkbox" id="draw-effects">抽選演出</label>
+        <div class="draw-options">
+          <label class="effect-option"><input type="checkbox" id="draw-effects">抽選演出</label>
+          <label class="effect-option"><input type="checkbox" id="draw-se">効果音</label>
+        </div>
         <p class="muted" id="pool" aria-live="polite"></p>
       </div>
       <div class="result" id="result" aria-live="polite" aria-atomic="true">
@@ -1637,6 +1641,12 @@
     const typesSelected = new Set();
     const drawEffectsKey = "nijigen-gacha.draw-effects.v1";
     const drawEffectDuration = 620;
+    const drawSoundKey = "nijigen-gacha.draw-se.v1";
+    let drawAudio = null;
+    let drawAudioResume = null;
+    let drawNoise = null;
+    let activeDrawSound = null;
+    let drawSoundRequest = 0;
     let drawPending = false;
     let poolCanDraw = false;
     let skipEffect = null;
@@ -2084,6 +2094,8 @@
 
     function cancelCurrentReveal() {
       drawRevision++;
+      drawSoundRequest++;
+      fadeDrawSound();
       skipEffect?.();
       get("draw-stage").classList.add("hidden");
     }
@@ -2091,6 +2103,101 @@
     function refreshFilters() {
       cancelCurrentReveal();
       renderPool();
+    }
+
+    function fadeDrawSound() {
+      if (!activeDrawSound) return;
+      const { gain } = activeDrawSound;
+      const time = drawAudio.currentTime;
+      gain.cancelScheduledValues(time);
+      gain.setValueAtTime(1, time);
+      gain.linearRampToValueAtTime(0, time + 0.006);
+      activeDrawSound = null;
+    }
+
+    function playDrawSound(reveal) {
+      fadeDrawSound();
+      const time = drawAudio.currentTime;
+      const duration = reveal ? 0.17 : 0.042;
+      const end = time + duration;
+      const bus = drawAudio.createGain();
+      bus.connect(drawAudio.destination);
+      activeDrawSound = bus;
+
+      const tone = drawAudio.createOscillator();
+      const toneGain = drawAudio.createGain();
+      tone.type = reveal ? "triangle" : "sine";
+      tone.frequency.setValueAtTime(reveal ? 890 : 580, time);
+      tone.frequency.exponentialRampToValueAtTime(reveal ? 470 : 300, time + (reveal ? 0.075 : 0.027));
+      toneGain.gain.setValueAtTime(0.001, time);
+      toneGain.gain.linearRampToValueAtTime(reveal ? 0.18 : 0.115, time + 0.004);
+      toneGain.gain.exponentialRampToValueAtTime(0.001, end);
+      tone.connect(toneGain).connect(bus);
+
+      // A filtered noise transient gives both sounds a tactile attack.
+      if (!drawNoise) {
+        drawNoise = drawAudio.createBuffer(1, Math.ceil(drawAudio.sampleRate * 0.18), drawAudio.sampleRate);
+        const samples = drawNoise.getChannelData(0);
+        for (let i = 0; i < samples.length; i++) samples[i] = Math.random() * 2 - 1;
+      }
+      const noise = drawAudio.createBufferSource();
+      noise.buffer = drawNoise;
+      const filter = drawAudio.createBiquadFilter();
+      filter.type = "bandpass";
+      filter.frequency.setValueAtTime(reveal ? 2600 : 1400, time);
+      filter.Q.value = reveal ? 0.8 : 1.2;
+      const noiseGain = drawAudio.createGain();
+      noiseGain.gain.setValueAtTime(0.001, time);
+      noiseGain.gain.linearRampToValueAtTime(reveal ? 0.26 : 0.19, time + 0.002);
+      noiseGain.gain.exponentialRampToValueAtTime(0.001, time + (reveal ? 0.095 : 0.027));
+      noise.connect(filter).connect(noiseGain).connect(bus);
+
+      tone.onended = () => {
+        bus.disconnect();
+        if (activeDrawSound === bus) activeDrawSound = null;
+      };
+      noise.start(time);
+      tone.start(time);
+      noise.stop(end);
+      tone.stop(end);
+    }
+
+    function requestDrawSound(reveal) {
+      if (!get("draw-se").checked) return;
+      const Audio = window.AudioContext || window.webkitAudioContext;
+      if (!Audio) return;
+      const request = ++drawSoundRequest;
+      const expires = Date.now() + 140;
+      try {
+        drawAudio ??= new Audio();
+        if (drawAudio.state === "running") {
+          playDrawSound(reveal);
+          return;
+        }
+        // Resume during the tap so mobile browsers can unlock audio.
+        drawAudioResume ??= drawAudio.resume().finally(() => { drawAudioResume = null; });
+        drawAudioResume.then(() => {
+          if (request === drawSoundRequest && drawAudio.state === "running" && Date.now() <= expires) {
+            playDrawSound(reveal);
+          }
+        }).catch(() => {});
+      } catch {
+        // A device that cannot play audio can still draw normally.
+      }
+    }
+
+    function setupDrawSound() {
+      const toggle = get("draw-se");
+      try { toggle.checked = localStorage.getItem(drawSoundKey) === "on"; } catch {}
+      toggle.addEventListener("change", () => {
+        try { localStorage.setItem(drawSoundKey, toggle.checked ? "on" : "off"); } catch {}
+        if (toggle.checked) {
+          requestDrawSound(false);
+        } else {
+          drawSoundRequest++;
+          fadeDrawSound();
+        }
+      });
     }
 
     function setupDrawEffects() {
@@ -2143,6 +2250,7 @@
       if (!poolCanDraw) return;
       const revision = drawRevision;
       drawPending = true;
+      requestDrawSound(false);
       showResult(null, "作品を抽選中");
       const effect = startDrawEffect();
       updateRollButton();
@@ -2152,6 +2260,7 @@
         if (!offers.length) throw new Error("対象の販売先を取得できませんでした");
         get("draw-stage").classList.add("hidden");
         showDraw(offers, playedEffect && get("draw-effects").checked);
+        requestDrawSound(true);
       } catch {
         if (revision === drawRevision) {
           showResult(null, "作品データを読み込めませんでした。もう一度引いてください。");
@@ -2264,6 +2373,7 @@
         : " / 大規模カタログはHTTPで配信して使えます";
     }
     setupDrawEffects();
+    setupDrawSound();
     setupSaved();
     renderPool();
   </script>
