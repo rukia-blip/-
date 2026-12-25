@@ -59,6 +59,35 @@
     input[type=file] { min-width: 0; max-width: 100%; padding: 8px; }
     .actions { display: flex; flex-wrap: wrap; gap: 9px; align-items: center; }
     .data-note { margin-top: 12px; padding-left: 3px; }
+    .type-group { margin: 0; min-width: 0; padding: 0; border: 0; }
+    .type-group legend { padding: 0; margin-bottom: 5px; font-weight: 600; }
+    .type-options { display: flex; gap: 7px; flex-wrap: wrap; }
+    .type-options label, .type-options button {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      min-height: 44px;
+      padding: 6px 10px;
+      border: 1px solid var(--line);
+      border-radius: 9px;
+      background: var(--control);
+      cursor: pointer;
+    }
+    .type-options label:has(input:checked), .type-options button[aria-pressed="true"] {
+      border-color: var(--accent);
+      color: var(--accent);
+    }
+    .type-options input { margin: 0; width: 1rem; height: 1rem; accent-color: var(--accent); }
+    .type-options .hidden, .cover:empty { display: none; }
+    .cover { width: 100%; }
+    .cover img {
+      display: block;
+      max-width: 100%;
+      max-height: 280px;
+      height: auto;
+      border: 1px solid var(--line);
+      border-radius: 10px;
+    }
     details > summary { cursor: pointer; font-weight: 700; font-size: 1.1rem; }
     details[open] > summary { margin-bottom: 14px; }
     .status { margin-top: 10px; }
@@ -85,22 +114,24 @@
             <option>FANZA</option>
           </select>
         </label>
-        <label>作品形式
-          <select id="type">
-            <option value="">すべて</option>
-            <option>マンガ</option>
-            <option>音声</option>
-            <option>アニメ</option>
-            <option>ゲーム</option>
-            <option>未分類</option>
-          </select>
-        </label>
+        <fieldset class="type-group" id="types">
+          <legend>作品形式</legend>
+          <div class="type-options">
+            <button id="all-types" type="button" aria-pressed="true">すべて</button>
+            <label><input type="checkbox" name="work-type" value="マンガ">マンガ</label>
+            <label><input type="checkbox" name="work-type" value="音声">音声</label>
+            <label><input type="checkbox" name="work-type" value="アニメ">アニメ</label>
+            <label><input type="checkbox" name="work-type" value="ゲーム">ゲーム</label>
+            <label id="uncategorized-type"><input type="checkbox" name="work-type" value="未分類">未分類</label>
+          </div>
+        </fieldset>
         <button class="primary" id="roll" type="button" disabled>ガチャを引く</button>
         <p class="muted" id="pool" aria-live="polite"></p>
       </div>
       <div class="result" id="result" aria-live="polite" aria-atomic="true">
         <p class="muted hidden" id="result-meta"></p>
         <h2 id="result-title">ガチャを準備中</h2><noscript>ブラウザでJavaScriptを有効にすると抽選できます。</noscript>
+        <div id="result-cover" class="cover"></div>
         <p class="muted hidden" id="result-price"></p>
         <div id="result-links" class="actions"></div>
       </div>
@@ -1507,6 +1538,7 @@
     const archiveReady = archive && (archive.inline
       ? typeof DecompressionStream === "function"
       : ["http:", "https:"].includes(location.protocol));
+    const typesSelected = new Set();
     let drawPending = false;
     let current = null;
 
@@ -1627,10 +1659,9 @@
 
     function visibleWorks() {
       const source = get("source").value;
-      const type = get("type").value;
       const result = new Map();
       for (const work of catalog.values()) {
-        if ((source && work.source !== source) || (type && work.type !== type)) continue;
+        if ((source && work.source !== source) || !matchesType(work.type)) continue;
         const key = work.catalogUrl || `${work.source}:${work.key || work.id}`;
         if (!result.has(key)) result.set(key, work);
       }
@@ -1642,9 +1673,48 @@
       return first?.source === second.source && (first.key || first.id) === (second.key || second.id);
     }
 
+    function coverUrl(work) {
+      const id = work.catalogUrl
+        ? new URL(work.catalogUrl).pathname.split("/").at(-1).replace(/\.html$/, "")
+        : work.source === "DLsite" ? work.id : "";
+      const parts = /^(RJ|BJ|VJ)(\d{5,12})$/.exec(id);
+      if (!parts) return null;
+      const [, prefix, code] = parts;
+      const directory = { RJ: "doujin", BJ: "books", VJ: "professional" }[prefix];
+      const group = String(Math.ceil(Number(code) / 1000) * 1000).padStart(code.length, "0");
+      return `https://img.dlsite.jp/modpub/images2/work/${directory}/${prefix}${group}/${id}_img_main.jpg`;
+    }
+
+    function showCover(work) {
+      const cover = get("result-cover");
+      cover.replaceChildren();
+      if (!work) return;
+      function showUnavailable() {
+        const message = document.createElement("p");
+        message.className = "muted";
+        message.textContent = "表紙を取得できませんでした";
+        cover.replaceChildren(message);
+      }
+      const url = coverUrl(work);
+      if (!url) {
+        showUnavailable();
+        return;
+      }
+      const image = document.createElement("img");
+      image.alt = `${work.title}の表紙`;
+      image.decoding = "async";
+      image.referrerPolicy = "no-referrer";
+      image.addEventListener("error", () => {
+        if (current === work) showUnavailable();
+      }, { once: true });
+      cover.append(image);
+      image.src = url;
+    }
+
     function showResult(work, title, selectedOffers) {
       current = work;
       get("result-title").textContent = title;
+      showCover(work);
       get("result-meta").textContent = work ? [work.type, work.circle].filter(Boolean).join(" / ") : "";
       get("result-meta").classList.toggle("hidden", !work);
       const links = get("result-links");
@@ -1679,11 +1749,18 @@
       }
     }
 
+    function matchesType(type) {
+      return typesSelected.size === 0 || typesSelected.has(type);
+    }
+
+    function typeSelectionKey() {
+      return [...typesSelected].sort().join("|");
+    }
+
     function archiveParts() {
       const selected = get("source").value;
-      const type = get("type").value;
       const flag = selected === "DLsite" ? "d" : selected === "FANZA" ? "f" : "";
-      return archive.groups.filter((group) => (!type || group.type === type) && group.mask.includes(flag))
+      return archive.groups.filter((group) => matchesType(group.type) && group.mask.includes(flag))
         .flatMap((group) => group.parts);
     }
 
@@ -1725,7 +1802,7 @@
       if (archiveReady) {
         if (drawPending) return;
         const source = get("source").value;
-        const type = get("type").value;
+        const typeKey = typeSelectionKey();
         const parts = archiveParts();
         let offset = Math.floor(Math.random() * parts.reduce((sum, part) => sum + part.count, 0));
         const part = parts.find((candidate) => {
@@ -1744,11 +1821,11 @@
             return offer ? { ...offer, archive: row.archive } : null;
           }).filter((offer) => offer && (!source || offer.source === source));
           if (!selected.length) throw new Error("対象の販売先を取得できませんでした");
-          if (source === get("source").value && type === get("type").value) {
+          if (source === get("source").value && typeKey === typeSelectionKey()) {
             showResult(selected[0], selected[0].title, selected);
           }
         } catch {
-          if (source === get("source").value && type === get("type").value) {
+          if (source === get("source").value && typeKey === typeSelectionKey()) {
             showResult(null, "作品データを読み込めませんでした。もう一度引いてください。");
           }
         } finally {
@@ -1764,7 +1841,20 @@
     });
 
     get("source").addEventListener("change", renderPool);
-    get("type").addEventListener("change", renderPool);
+    get("types").addEventListener("change", (event) => {
+      const input = event.target;
+      if (input.name !== "work-type") return;
+      if (input.checked) typesSelected.add(input.value);
+      else typesSelected.delete(input.value);
+      get("all-types").setAttribute("aria-pressed", String(typesSelected.size === 0));
+      renderPool();
+    });
+    get("all-types").addEventListener("click", () => {
+      typesSelected.clear();
+      for (const input of get("types").querySelectorAll('input[name="work-type"]')) input.checked = false;
+      get("all-types").setAttribute("aria-pressed", "true");
+      renderPool();
+    });
     get("import-form").addEventListener("submit", async (event) => {
       event.preventDefault();
       const importButton = get("import-button");
@@ -1841,6 +1931,7 @@
     }
     if (archiveReady) {
       document.querySelector("details.library").classList.add("hidden");
+      get("uncategorized-type").classList.add("hidden");
       get("archive-note").classList.remove("hidden");
     } else if (archive) {
       get("catalog-date").textContent += archive.inline
