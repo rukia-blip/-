@@ -44,6 +44,67 @@
     label { display: grid; gap: 5px; font-weight: 600; }
     .muted, .status { color: var(--muted); font-size: .92rem; }
     .primary { background: var(--accent); border-color: var(--accent); color: var(--ink); min-height: 53px; }
+    .effect-option {
+      display: inline-flex; align-items: center; justify-self: start; gap: 8px;
+      min-height: 36px; padding: 2px 0; color: var(--muted); font-size: .92rem;
+    }
+    .effect-option input { margin: 0; width: 1rem; height: 1rem; accent-color: var(--accent); }
+    .draw-stage {
+      --fx-duration: 620ms;
+      position: relative; isolation: isolate; display: grid; place-items: center;
+      width: 100%; height: 113px; border: 1px solid #50435a; border-radius: 10px; overflow: hidden;
+      background: radial-gradient(ellipse at center, #433453 0, #221c31 56%, #201c2e 100%);
+    }
+    .draw-stage.hidden { display: none; }
+    .draw-packet {
+      position: relative; width: 61px; height: 80px; border: 2px solid #f6dfa0;
+      border-radius: 7px; background: linear-gradient(136deg, #554166 0 34%, #2e233f 35% 61%, #59426a 62% 100%);
+      box-shadow: 0 7px 14px #141017, inset 0 0 0 3px #2d263c;
+      animation: draw-packet var(--fx-duration) both;
+    }
+    .draw-packet::before {
+      content: ""; position: absolute; inset: 17px 17px;
+      border: 1px solid #f9e6a3; background: #dfba74;
+      clip-path: polygon(50% 0, 100% 50%, 50% 100%, 0 50%);
+    }
+    .draw-packet::after {
+      content: ""; position: absolute; left: 0; right: 0; top: 11px;
+      border-top: 1px dashed #f6dfa0;
+    }
+    .draw-ring {
+      position: absolute; width: 65px; height: 65px; border: 2px solid #f7e6b7;
+      border-radius: 50%; animation: draw-ring var(--fx-duration) both;
+    }
+    .draw-spark {
+      position: absolute; width: 9px; height: 15px; border-radius: 2px; background: #ffdc87;
+      animation: draw-spark var(--fx-duration) both;
+    }
+    .draw-spark:nth-of-type(1) { --x: -64px; --y: -31px; --r: -51deg; }
+    .draw-spark:nth-of-type(2) { --x: 70px; --y: -19px; --r: 64deg; background: #ebff98; }
+    .draw-spark:nth-of-type(3) { --x: -55px; --y: 35px; --r: 32deg; background: #ecb4ff; }
+    .draw-spark:nth-of-type(4) { --x: 59px; --y: 35px; --r: -32deg; }
+    @keyframes draw-packet {
+      0% { transform: translateY(13px) rotate(-13deg) scale(.85); opacity: .82; }
+      26% { transform: translateY(-5px) rotate(5deg) scale(1.04); opacity: 1; }
+      58% { transform: translateY(1px) rotate(-4deg) scale(1.08,.91); opacity: 1; }
+      70% { transform: translateY(-12px) rotate(1deg) scale(.91,1.1); opacity: 1; }
+      86%,100% { transform: translateY(-27px) scale(1.06,.95); opacity: 0; }
+    }
+    @keyframes draw-ring {
+      0%,65% { transform: scale(.68); opacity: 0; }
+      72% { opacity: .9; }
+      100% { transform: scale(2.05); opacity: 0; }
+    }
+    @keyframes draw-spark {
+      0%,66% { opacity: 0; transform: scale(.3); }
+      73% { opacity: 1; transform: translate(calc(var(--x) * .42), calc(var(--y) * .42)) rotate(var(--r)); }
+      100% { opacity: 0; transform: translate(var(--x), var(--y)) rotate(var(--r)) scale(.45); }
+    }
+    .result.revealed { animation: result-reveal 280ms ease-out; }
+    @keyframes result-reveal {
+      from { transform: translateY(5px); border-color: #eed399; box-shadow: inset 0 0 0 2px #eed3994d; }
+      to { transform: translateY(0); border-color: var(--line); box-shadow: inset 0 0 0 0 transparent; }
+    }
     .result {
       min-height: 245px; min-width: 0; padding: clamp(17px, 4vw, 30px);
       border: 1px solid var(--line); border-radius: 13px;
@@ -143,9 +204,16 @@
           </div>
         </fieldset>
         <button class="primary" id="roll" type="button" disabled>ガチャを引く</button>
+        <label class="effect-option"><input type="checkbox" id="draw-effects">抽選演出</label>
         <p class="muted" id="pool" aria-live="polite"></p>
       </div>
       <div class="result" id="result" aria-live="polite" aria-atomic="true">
+        <div id="draw-stage" class="draw-stage hidden" aria-hidden="true">
+          <span class="draw-ring"></span>
+          <span class="draw-packet"></span>
+          <i class="draw-spark"></i><i class="draw-spark"></i>
+          <i class="draw-spark"></i><i class="draw-spark"></i>
+        </div>
         <p class="muted hidden" id="result-meta"></p>
         <h2 id="result-title" tabindex="-1">ガチャを準備中</h2><noscript>ブラウザでJavaScriptを有効にすると抽選できます。</noscript>
         <div id="result-cover" class="cover"></div>
@@ -1567,7 +1635,12 @@
       ? typeof DecompressionStream === "function"
       : ["http:", "https:"].includes(location.protocol));
     const typesSelected = new Set();
+    const drawEffectsKey = "nijigen-gacha.draw-effects.v1";
+    const drawEffectDuration = 620;
     let drawPending = false;
+    let poolCanDraw = false;
+    let skipEffect = null;
+    let drawRevision = 0;
     let current = null;
     let shownOffers = [];
     let savedMode = "history";
@@ -1761,8 +1834,9 @@
       updateSaved("favorites", (entries) => entries.filter((entry) => savedKey(entry.offers[0]) !== key), "お気に入りを解除しました。");
     }
 
-    function showDraw(offers) {
+    function showDraw(offers, playedEffect) {
       showResult(offers[0], offers[0].title, offers);
+      if (playedEffect) get("result").classList.add("revealed");
       const record = { at: Date.now(), offers };
       updateSaved("history", (entries) => [record, ...entries]);
     }
@@ -1798,6 +1872,7 @@
         meta.textContent = [work.type, entry.offers.map((offer) => offer.source).join(" / "), savedDate.format(entry.at)].join(" · ");
         open.append(name, meta);
         open.addEventListener("click", () => {
+          cancelCurrentReveal();
           showResult(work, work.title, entry.offers);
           get("result-title").focus({ preventScroll: true });
           get("result").scrollIntoView({ block: "nearest" });
@@ -1892,6 +1967,7 @@
     }
 
     function showResult(work, title, selectedOffers) {
+      get("result").classList.remove("revealed");
       current = work;
       shownOffers = [];
       updateFavoriteButton();
@@ -1962,14 +2038,16 @@
       if (archiveReady) {
         const size = archiveParts().reduce((sum, part) => sum + part.count, 0);
         get("pool").textContent = `抽選対象 ${size.toLocaleString("ja-JP")} 件`;
-        get("roll").disabled = size === 0 || drawPending;
+        poolCanDraw = size > 0;
+        updateRollButton();
         showResult(null, size ? "どの作品が出るかな" : "この条件に該当する作品がありません");
         return;
       }
       const works = visibleWorks();
       get("pool").textContent = `抽選対象 ${works.length.toLocaleString("ja-JP")} 件`;
       get("total").textContent = `販売リンク ${catalog.size.toLocaleString("ja-JP")} 件`;
-      get("roll").disabled = works.length === 0;
+      poolCanDraw = works.length > 0;
+      updateRollButton();
       get("backup").disabled = catalog.size === 0;
       const selected = works.find((work) => sameWork(current, work));
       if (selected) {
@@ -1981,11 +2059,59 @@
       showResult(null, message);
     }
 
-    get("roll").addEventListener("click", async () => {
+    function updateRollButton() {
+      const roll = get("roll");
+      roll.disabled = drawPending ? !skipEffect : !poolCanDraw;
+      roll.textContent = skipEffect ? "すぐ結果を見る" : drawPending ? "抽選中…" : "ガチャを引く";
+    }
+
+    function startDrawEffect() {
+      if (!get("draw-effects").checked) return Promise.resolve(false);
+      const stage = get("draw-stage");
+      stage.classList.remove("hidden");
+      return new Promise((resolve) => {
+        function finish(played) {
+          clearTimeout(timer);
+          skipEffect = null;
+          if (!played) stage.classList.add("hidden");
+          updateRollButton();
+          resolve(played);
+        }
+        const timer = setTimeout(() => finish(true), drawEffectDuration);
+        skipEffect = () => finish(false);
+      });
+    }
+
+    function cancelCurrentReveal() {
+      drawRevision++;
+      skipEffect?.();
+      get("draw-stage").classList.add("hidden");
+    }
+
+    function refreshFilters() {
+      cancelCurrentReveal();
+      renderPool();
+    }
+
+    function setupDrawEffects() {
+      const toggle = get("draw-effects");
+      let setting = null;
+      try { setting = localStorage.getItem(drawEffectsKey); } catch {}
+      toggle.checked = setting === null ? !window.matchMedia("(prefers-reduced-motion: reduce)").matches : setting === "on";
+      get("draw-stage").style.setProperty("--fx-duration", `${drawEffectDuration}ms`);
+      toggle.addEventListener("change", () => {
+        try { localStorage.setItem(drawEffectsKey, toggle.checked ? "on" : "off"); } catch {}
+        if (!toggle.checked) {
+          skipEffect?.();
+          get("draw-stage").classList.add("hidden");
+          get("result").classList.remove("revealed");
+        }
+      });
+    }
+
+    async function pickOffers() {
+      const source = get("source").value;
       if (archiveReady) {
-        if (drawPending) return;
-        const source = get("source").value;
-        const typeKey = typeSelectionKey();
         const parts = archiveParts();
         let offset = Math.floor(Math.random() * parts.reduce((sum, part) => sum + part.count, 0));
         const part = parts.find((candidate) => {
@@ -1993,55 +2119,67 @@
           offset -= candidate.count;
           return false;
         });
-        if (!part) return;
-        drawPending = true;
-        get("roll").disabled = true;
-        showResult(null, "作品を抽選中");
-        try {
-          const rows = await readArchivePart(part);
-          const selected = rows[offset].map((row) => {
-            const offer = normalize(row, "未分類");
-            return offer ? { ...offer, archive: row.archive } : null;
-          }).filter((offer) => offer && (!source || offer.source === source));
-          if (!selected.length) throw new Error("対象の販売先を取得できませんでした");
-          if (source === get("source").value && typeKey === typeSelectionKey()) {
-            showDraw(selected);
-          }
-        } catch {
-          if (source === get("source").value && typeKey === typeSelectionKey()) {
-            showResult(null, "作品データを読み込めませんでした。もう一度引いてください。");
-          }
-        } finally {
-          drawPending = false;
-          get("roll").disabled = archiveParts().length === 0;
-        }
-        return;
+        if (!part) return [];
+        const rows = await readArchivePart(part);
+        return rows[offset].map((row) => {
+          const offer = normalize(row, "未分類");
+          return offer ? { ...offer, archive: row.archive } : null;
+        }).filter((offer) => offer && (!source || offer.source === source));
       }
       const works = visibleWorks();
-      if (!works.length) return;
+      if (!works.length) return [];
       const picked = works[Math.floor(Math.random() * works.length)];
-      const source = get("source").value;
-      const offers = picked.catalogUrl
-        ? [...catalog.values()].filter((item) => item.catalogUrl === picked.catalogUrl && (!source || item.source === source))
-        : [picked];
-      showDraw([picked, ...offers.filter((offer) => offer !== picked)]);
+      if (!picked.catalogUrl) return [picked];
+      const otherOffers = [...catalog.values()].filter((item) => item !== picked &&
+        item.catalogUrl === picked.catalogUrl && (!source || item.source === source));
+      return [picked, ...otherOffers];
+    }
+
+    get("roll").addEventListener("click", async () => {
+      if (drawPending) {
+        skipEffect?.();
+        return;
+      }
+      if (!poolCanDraw) return;
+      const revision = drawRevision;
+      drawPending = true;
+      showResult(null, "作品を抽選中");
+      const effect = startDrawEffect();
+      updateRollButton();
+      try {
+        const [offers, playedEffect] = await Promise.all([pickOffers(), effect]);
+        if (revision !== drawRevision) return;
+        if (!offers.length) throw new Error("対象の販売先を取得できませんでした");
+        get("draw-stage").classList.add("hidden");
+        showDraw(offers, playedEffect && get("draw-effects").checked);
+      } catch {
+        if (revision === drawRevision) {
+          showResult(null, "作品データを読み込めませんでした。もう一度引いてください。");
+        }
+      } finally {
+        skipEffect?.();
+        get("draw-stage").classList.add("hidden");
+        drawPending = false;
+        updateRollButton();
+      }
     });
 
-    get("source").addEventListener("change", renderPool);
+    get("source").addEventListener("change", refreshFilters);
     get("types").addEventListener("change", (event) => {
       const input = event.target;
       if (input.name !== "work-type") return;
       if (input.checked) typesSelected.add(input.value);
       else typesSelected.delete(input.value);
       get("all-types").setAttribute("aria-pressed", String(typesSelected.size === 0));
-      renderPool();
+      refreshFilters();
     });
     get("all-types").addEventListener("click", () => {
       typesSelected.clear();
       for (const input of get("types").querySelectorAll('input[name="work-type"]')) input.checked = false;
       get("all-types").setAttribute("aria-pressed", "true");
-      renderPool();
+      refreshFilters();
     });
+
     get("import-form").addEventListener("submit", async (event) => {
       event.preventDefault();
       const importButton = get("import-button");
@@ -2125,6 +2263,7 @@
         ? " / このブラウザでは基本カタログで抽選できます"
         : " / 大規模カタログはHTTPで配信して使えます";
     }
+    setupDrawEffects();
     setupSaved();
     renderPool();
   </script>
