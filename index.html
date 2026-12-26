@@ -168,6 +168,74 @@
       0%, 18% { background-position: 105% 0; }
       57%, 100% { background-position: -5% 0; }
     }
+    .batch-stage {
+      display: grid; justify-items: center; gap: 8px; width: 100%; padding: clamp(10px, 3vw, 20px);
+      border: 1px solid #655372; border-radius: 12px;
+      background: radial-gradient(ellipse at top, #4a365c, #241c33 69%, #1d182a);
+    }
+    .batch-packets {
+      display: grid; grid-template-columns: repeat(var(--pack-columns), minmax(0, 1fr));
+      gap: clamp(5px, 2vw, 12px); width: 100%; max-width: var(--pack-width);
+    }
+    .batch-packet-slot {
+      min-width: 0; perspective: 400px;
+      animation: batch-deal 165ms var(--deal-delay) cubic-bezier(.2,.74,.3,1) both;
+    }
+    .batch-packet {
+      display: grid; place-items: center; width: 100%; max-width: 68px; aspect-ratio: 3 / 4;
+      position: relative; border: 1px solid #b096c0; border-radius: 5px;
+      background: linear-gradient(145deg, #574165 0 35%, #352942 35% 61%, #513b61 61%);
+      box-shadow: inset 0 0 0 3px #2f263d, 0 4px 7px #17121e;
+      --open-sheet: linear-gradient(140deg, #cad4e9, #7b8bb2 48%, #4c567c);
+      --open-rim: #d9e3f6;
+      --open-light: #cfdef548;
+      animation: batch-open var(--open-duration) var(--open-delay) ease-out both;
+    }
+    .batch-packet::before {
+      content: ""; position: absolute; top: 12%; left: 2px; right: 2px;
+      border-top: 1px dashed #e8dcf297;
+    }
+    .batch-packet::after {
+      content: ""; width: 33%; aspect-ratio: 1; border: 1px solid #e8dcf2;
+      background: #aa8bbe; transform: rotate(45deg);
+      box-shadow: inset 0 0 0 2px #2d203a82;
+      animation: batch-mark var(--open-duration) var(--open-delay) ease-out both;
+    }
+    .batch-packet.gold {
+      --open-sheet: linear-gradient(140deg, #fff2be, #e7ad47 48%, #875127);
+      --open-rim: #fff1ba;
+      --open-light: #ffcf74a0;
+    }
+    @keyframes batch-deal {
+      from { opacity: 0; transform: translateY(9px) scale(.86); }
+      to { opacity: 1; transform: none; }
+    }
+    @keyframes batch-open {
+      0% { transform: rotateY(0); }
+      44% { transform: rotateY(89deg); }
+      0%, 44% {
+        border-color: #b096c0;
+        background: linear-gradient(145deg, #574165 0 35%, #352942 35% 61%, #513b61 61%);
+        box-shadow: inset 0 0 0 3px #2f263d, 0 4px 7px #17121e;
+      }
+      45% {
+        transform: rotateY(-89deg); background: var(--open-sheet); border-color: var(--open-rim);
+        box-shadow: inset 0 0 0 2px #fff4, 0 0 6px var(--open-light);
+      }
+      72% {
+        transform: rotateY(10deg) scale(1.08); background: var(--open-sheet); border-color: var(--open-rim);
+        box-shadow: inset 0 0 0 2px #fff4, 0 0 17px var(--open-light);
+      }
+      100% {
+        transform: rotateY(0); background: var(--open-sheet); border-color: var(--open-rim);
+        box-shadow: inset 0 0 0 2px #fff3, 0 0 7px var(--open-light);
+      }
+    }
+    @keyframes batch-mark {
+      0%, 44% { opacity: 1; }
+      45%, 100% { opacity: .85; border-color: #fff4d1; background: #20152d99; }
+    }
+    .batch-stage .text-button { min-height: 44px; }
     .result-pack {
       color: #fff0b4; background: #4b3320; border: 1px solid #a17543;
       border-radius: 5px; padding: 2px 8px; font-size: .82rem; font-weight: 700;
@@ -214,11 +282,6 @@
     .tile-star[aria-pressed=true] { color: var(--accent); }
     .tile.gold .tile-open { border-color: #efc372; }
     .tile.gold .tile-meta { color: #ffdb90; }
-    .result.revealed .tile { animation: cards-in .25s ease-out both; animation-delay: calc(var(--order) * 28ms); }
-    @keyframes cards-in {
-      from { opacity: 0; transform: translateY(8px) scale(.95); }
-      to { opacity: 1; transform: none; }
-    }
     .link-button { border: 1px solid var(--line); border-radius: 9px; text-decoration: none; }
     .hidden { display: none !important; }
     .library { margin-top: 20px; }
@@ -370,6 +433,10 @@
         <p id="result-pack" class="result-pack hidden">金のパック</p>
         <p class="muted hidden" id="result-meta"></p>
         <h2 id="result-title" tabindex="-1">ガチャを準備中</h2><noscript>ブラウザでJavaScriptを有効にすると抽選できます。</noscript>
+        <div id="batch-stage" class="batch-stage hidden">
+          <div id="batch-packets" class="batch-packets" aria-hidden="true"></div>
+          <button id="batch-skip" class="text-button" type="button">演出をスキップ</button>
+        </div>
         <div id="result-cover" class="cover"></div>
         <div id="batch-grid" class="batch-grid hidden"></div>
         <div id="result-tags" class="result-tags hidden">
@@ -2257,7 +2324,6 @@
         const work = offers[0];
         const tile = document.createElement("div");
         tile.className = gold && showGold ? "tile gold" : "tile";
-        tile.style.setProperty("--order", index);
         const open = coverButton(work, () => {
           batchSelection = index;
           showResult(work, work.title, offers, true);
@@ -2712,20 +2778,62 @@
       get("result-pack").classList.add("hidden");
     }
 
-    function startDrawEffect(goldPack) {
+    function prepareBatchPacks(gold) {
+      const packets = get("batch-packets");
+      packets.replaceChildren();
+      const columns = gold.length > 5 ? Math.ceil(gold.length / 2) : gold.length;
+      packets.style.setProperty("--pack-columns", columns);
+      packets.style.setProperty("--pack-width", `${columns * 78 - 10}px`);
+
+      const dealInterval = 24;
+      let openAt = (gold.length - 1) * dealInterval + 175;
+      let lastOpenEnds = 0;
+      gold.forEach((rare, index) => {
+        const slot = document.createElement("span");
+        slot.className = "batch-packet-slot";
+        slot.style.setProperty("--deal-delay", `${index * dealInterval}ms`);
+        const pack = document.createElement("span");
+        pack.className = rare ? "batch-packet gold" : "batch-packet";
+        const flipDuration = rare ? 330 : 210;
+        pack.style.setProperty("--open-delay", `${openAt}ms`);
+        pack.style.setProperty("--open-duration", `${flipDuration}ms`);
+        slot.append(pack);
+        packets.append(slot);
+        lastOpenEnds = Math.max(lastOpenEnds, openAt + flipDuration);
+        openAt += rare ? 122 : 74;
+      });
+      return lastOpenEnds + 110;
+    }
+
+    function hideDrawStages() {
+      if (document.activeElement === get("batch-skip")) {
+        get("result-title").focus({ preventScroll: true });
+      }
+      get("draw-stage").classList.add("hidden");
+      get("batch-stage").classList.add("hidden");
+    }
+
+    function startDrawEffect(gold) {
       if (!get("draw-effects").checked) return Promise.resolve(false);
-      const stage = get("draw-stage");
-      stage.classList.toggle("gold-pack", goldPack);
+      const multi = gold.length > 1;
+      const stage = get(multi ? "batch-stage" : "draw-stage");
+      const duration = multi ? prepareBatchPacks(gold) : drawEffectDuration;
+      if (multi) {
+        get("result-title").textContent = `${gold.length}連のパックを開封中`;
+      } else {
+        stage.classList.toggle("gold-pack", gold[0]);
+      }
       stage.classList.remove("hidden");
+      if (multi) stage.scrollIntoView({ block: "nearest" });
       return new Promise((resolve) => {
         function finish(played) {
           clearTimeout(timer);
           skipEffect = null;
-          if (!played) stage.classList.add("hidden");
+          hideDrawStages();
           updateRollButton();
           resolve(played);
         }
-        const timer = setTimeout(() => finish(true), drawEffectDuration);
+        const timer = setTimeout(() => finish(true), duration);
         skipEffect = () => finish(false);
       });
     }
@@ -2735,7 +2843,7 @@
       drawSoundRequest++;
       fadeDrawSound();
       skipEffect?.();
-      get("draw-stage").classList.add("hidden");
+      hideDrawStages();
     }
 
     function refreshFilters(keepResult = false) {
@@ -2862,7 +2970,7 @@
         try { localStorage.setItem(drawEffectsKey, toggle.checked ? "on" : "off"); } catch {}
         if (!toggle.checked) {
           skipEffect?.();
-          get("draw-stage").classList.add("hidden");
+          hideDrawStages();
           clearDrawReveal();
           if (batchGoldVisible && batch.length) {
             batchGoldVisible = false;
@@ -2940,12 +3048,11 @@
         const picked = pickBatch(count);
         const gold = Array.from({ length: count }, () => Math.random() < goldPackRate);
         const anyGold = gold.includes(true);
-        const effect = startDrawEffect(anyGold);
+        const effect = startDrawEffect(gold);
         updateRollButton();
         const [results, playedEffect] = await Promise.all([picked, effect]);
         if (revision !== drawRevision) return;
         if (!results.every((offers) => offers.length)) throw new Error("対象の販売先を取得できませんでした");
-        get("draw-stage").classList.add("hidden");
         showDraw(results, playedEffect && get("draw-effects").checked, gold);
         requestDrawSound(true, anyGold);
       } catch {
@@ -2954,7 +3061,7 @@
         }
       } finally {
         skipEffect?.();
-        get("draw-stage").classList.add("hidden");
+        hideDrawStages();
         drawPending = false;
         updateRollButton();
       }
@@ -2962,6 +3069,7 @@
 
     get("roll").addEventListener("click", () => draw(false));
     get("roll-ten").addEventListener("click", () => draw(true));
+    get("batch-skip").addEventListener("click", () => skipEffect?.());
     get("source").addEventListener("change", () => refreshFilters());
     get("types").addEventListener("change", (event) => {
       const input = event.target;
