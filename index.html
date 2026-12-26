@@ -77,6 +77,15 @@
     .draw-actions .multi { background: #34382e; border-color: var(--accent); color: var(--accent); }
     .draw-actions button:active:enabled { transform: translateY(1px); }
     .draw-actions button[aria-busy=true] { opacity: .8; }
+    .copy-controls { min-width: 0; }
+    .copy-suffix { font-size: .88rem; color: var(--muted); }
+    .copy-suffix input {
+      min-width: 0; width: 100%; min-height: 44px; padding: 9px 12px;
+      border: 1px solid var(--line); border-radius: 10px;
+      color: var(--text); background: var(--control); font-size: 1rem;
+    }
+    .copy-result button { color: var(--accent); }
+    #copy-status:empty { display: none; }
     .draw-options { display: flex; flex-wrap: wrap; gap: 0 20px; }
     .effect-option {
       display: inline-flex; align-items: center; justify-self: start; gap: 8px;
@@ -292,6 +301,12 @@
           <label class="effect-option"><input type="checkbox" id="draw-effects">抽選演出</label>
           <label class="effect-option"><input type="checkbox" id="draw-se">効果音</label>
         </div>
+        <div class="copy-controls">
+          <label class="effect-option"><input type="checkbox" id="copy-add-suffix">コピー時に末尾に文字を付ける</label>
+          <label class="copy-suffix hidden" id="copy-suffix-option">追加する文字（半角スペース区切り）
+            <input id="copy-suffix" type="text" autocomplete="off" disabled>
+          </label>
+        </div>
         <p class="muted" id="pool" aria-live="polite"></p>
       </div>
       <div class="result" id="result" aria-live="polite" aria-atomic="true">
@@ -299,6 +314,10 @@
         <p id="result-pack" class="result-pack hidden">金パック</p>
         <p class="muted hidden" id="result-meta"></p>
         <h2 id="result-title" tabindex="-1">ガチャを準備中</h2><noscript>ブラウザでJavaScriptを有効にすると抽選できます。</noscript>
+        <div id="copy-result" class="copy-result actions hidden">
+          <button id="copy-title" type="button">タイトルをコピー</button>
+          <span id="copy-status" class="muted" role="status"></span>
+        </div>
         <div id="result-cover" class="cover"></div>
         <div id="batch-grid" class="batch-grid hidden"></div>
         <div id="result-tags" class="result-tags hidden">
@@ -2220,6 +2239,52 @@
       get("batch-grid").querySelectorAll(".tile-open")[batchSelection]?.focus();
     });
 
+    function setupTitleCopy() {
+      const key = "nijigen-gacha.title-copy.v1";
+      const toggle = get("copy-add-suffix");
+      const field = get("copy-suffix");
+      const status = get("copy-status");
+      try {
+        const saved = JSON.parse(localStorage.getItem(key));
+        if (saved) {
+          toggle.checked = saved.enabled === true;
+          field.value = typeof saved.suffix === "string" ? saved.suffix : "";
+        }
+      } catch {}
+
+      function updateField() {
+        get("copy-suffix-option").classList.toggle("hidden", !toggle.checked);
+        field.disabled = !toggle.checked;
+      }
+
+      function save() {
+        status.textContent = "";
+        try {
+          localStorage.setItem(key, JSON.stringify({ enabled: toggle.checked, suffix: field.value }));
+        } catch {}
+      }
+
+      updateField();
+      toggle.addEventListener("change", () => {
+        updateField();
+        save();
+      });
+      field.addEventListener("input", save);
+
+      get("copy-title").addEventListener("click", async () => {
+        const work = current;
+        if (!work) return;
+        const suffix = toggle.checked ? field.value : "";
+        const title = suffix ? work.title + " " + suffix : work.title;
+        try {
+          await navigator.clipboard.writeText(title);
+          if (current === work) status.textContent = "コピーしました";
+        } catch {
+          if (current === work) status.textContent = "クリップボードにコピーできませんでした";
+        }
+      });
+    }
+
     function showResult(work, title, selectedOffers, fromBatch = false) {
       clearDrawReveal();
       if (!fromBatch) batch = [];
@@ -2233,6 +2298,8 @@
       shownOffers = [];
       updateFavoriteButton();
       get("result-title").textContent = title;
+      get("copy-result").classList.toggle("hidden", !work);
+      get("copy-status").textContent = "";
       fillCover(get("result-cover"), work);
       renderWorkTags();
       get("result-meta").textContent = work ? [work.type, work.circle].filter(Boolean).join(" / ") : "";
@@ -3776,6 +3843,7 @@
     setupDrawEffects();
     setupDrawSound();
     setupSaved();
+    setupTitleCopy();
     renderPool();
   
 </script>
