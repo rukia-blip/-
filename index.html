@@ -141,6 +141,7 @@
       width: 100%; display: grid; gap: 10px; align-items: stretch;
       grid-template-columns: repeat(auto-fill, minmax(min(122px, 48%), 1fr));
     }
+    .batch-repeat { width: 100%; margin-top: 4px; }
     .tile { position: relative; display: flex; flex-direction: column; min-width: 0; }
     .tile-open {
       padding: 0; overflow: hidden; text-align: start; display: flex; flex-direction: column;
@@ -320,6 +321,7 @@
         </div>
         <div id="result-cover" class="cover"></div>
         <div id="batch-grid" class="batch-grid hidden"></div>
+        <button id="roll-ten-again" class="primary batch-repeat hidden" type="button" disabled>もう一度10連</button>
         <div id="result-tags" class="result-tags hidden">
           <div class="tag-heading">
             <span class="muted" id="result-tag-label">次の抽選に引き継ぐ</span>
@@ -2210,6 +2212,7 @@
       if (hits) get("result-title").textContent += `　金パック ×${hits}`;
       get("result").classList.add("grid-view");
       grid.classList.remove("hidden");
+      get("roll-ten-again").classList.remove("hidden");
       const favorites = new Set(savedWorks.favorites.map((entry) => savedKey(entry.offers[0])));
       records.forEach(({ offers, gold }, index) => {
         const work = offers[0];
@@ -2290,6 +2293,7 @@
       if (!fromBatch) batch = [];
       get("result").classList.remove("grid-view");
       get("batch-grid").classList.add("hidden");
+      get("roll-ten-again").classList.add("hidden");
       get("batch-grid").replaceChildren();
       get("back-to-grid").classList.toggle("hidden", !fromBatch);
       if (fromBatch) get("back-to-grid").textContent = `‹ ${batch.length}連の一覧へ戻る`;
@@ -2701,10 +2705,14 @@
     function updateRollButton() {
       const single = get("roll");
       const multi = get("roll-ten");
+      const repeat = get("roll-ten-again");
+      const batchSize = pool.length >= 2 ? Math.min(10, pool.length) : 10;
       single.textContent = "ガチャを引く";
-      multi.textContent = pool.length >= 2 && pool.length < 10 ? `${pool.length}連ガチャ` : "10連ガチャ";
+      multi.textContent = `${batchSize}連ガチャ`;
+      repeat.textContent = `もう一度${batchSize}連`;
       single.disabled = !pool.length || drawPending;
       multi.disabled = pool.length < 2 || drawPending;
+      repeat.disabled = multi.disabled;
       if (drawPending) {
         const active = get(drawButtonId);
         active.disabled = !skipEffect;
@@ -3697,7 +3705,7 @@
       updateSaved("history", (entries) => [...records, ...entries]);
     }
 
-    async function draw(multiple) {
+    async function draw(multiple, fromResults = false) {
       if (drawPending) {
         skipEffect?.();
         return;
@@ -3720,7 +3728,9 @@
         const effectsOn = get("draw-effects").checked;
         showDraw(results, playedEffect && effectsOn, gold, effectsOn);
         // Keep the result visible after closing the full-screen show on narrow displays.
-        if (effectsOn && get("result-title").getBoundingClientRect().bottom > window.innerHeight) {
+        if (fromResults) {
+          focusResult();
+        } else if (effectsOn && get("result-title").getBoundingClientRect().bottom > window.innerHeight) {
           get("result-title").scrollIntoView({ block: "nearest" });
         }
         if (!playedEffect) requestDrawSound([{ cue: anyGold ? "gold" : "open" }]);
@@ -3728,6 +3738,7 @@
         if (revision === drawRevision) {
           stopDrawSound();
           showResult(null, "作品データを読み込めませんでした。もう一度引いてください。");
+          if (fromResults) focusResult();
         }
       } finally {
         skipEffect?.();
@@ -3739,6 +3750,7 @@
 
     get("roll").addEventListener("click", () => draw(false));
     get("roll-ten").addEventListener("click", () => draw(true));
+    get("roll-ten-again").addEventListener("click", () => draw(true, true));
     get("batch-skip").addEventListener("click", () => skipEffect?.());
     get("source").addEventListener("change", () => refreshFilters());
     get("types").addEventListener("change", (event) => {
